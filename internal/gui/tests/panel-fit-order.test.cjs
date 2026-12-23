@@ -74,20 +74,23 @@ function serve(page, lang, panel) {
 // the panel: it takes a height when its fit request is served, no shorter
 // than panelMin (textsize.go), and its first fit is served only on release
 function trayPanel(page) {
-  const asked = [], applied = [];
-  let release, first = true;
+  const asked = [], applied = [], seqs = [];
+  let lastSeq = 0, release, first = true;
   const held = new Promise((r) => { release = r; });
-  const take = async (route, h) => {
+  const take = async (route, h, seq) => {
+    if (!(seq > lastSeq)) return route.fulfill({ status: 204 }).catch(() => {});
+    lastSeq = seq;
     applied.push(h);
     await page.setViewportSize({ width: 440, height: Math.min(560, Math.max(220, h)) }).catch(() => {});
     await route.fulfill({ status: 204 }).catch(() => {});
   };
   return {
-    asked, applied, release: () => release(),
+    asked, applied, seqs, release: () => release(),
     async fit(route, h) {
-      asked.push(h);
+      const seq = Number(new URL(route.request().url()).searchParams.get("seq"));
+      asked.push(h); seqs.push(seq);
       if (first) { first = false; await held; }
-      return take(route, h);
+      return take(route, h, seq);
     },
   };
 }
@@ -125,6 +128,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       panel.release();
       await quiet(page, panel);
 
+      assert.ok(panel.seqs.length > 0 && panel.seqs.every((s, i) => Number.isFinite(s) && s > 0 && (i === 0 || s > panel.seqs[i - 1])), "increasing seq: " + panel.seqs.join(","));
       const last = panel.asked[panel.asked.length - 1];
       assert.equal(panel.applied[panel.applied.length - 1], last,
         `the panel ended at an older height than the page asked for last (asked ${panel.asked.join(" ")}, applied ${panel.applied.join(" ")})`);

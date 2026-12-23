@@ -10,7 +10,7 @@ const { strings } = require("./strings.cjs");
 test("no language has a key twice", () => {
   const { files, twice } = strings();
   for (const { file, src } of files) {
-    const body = file === "i18n.js" ? src.slice(0, src.indexOf("\n};")) : src;
+    const body = file === "js/i18n" ? src.slice(0, src.indexOf("\n};")) : src;
     let lang, seen;
     body.split("\n").forEach((line, i) => {
       const head = line.match(/^  "?([\w-]+)"?: \{/);
@@ -48,7 +48,7 @@ test("a plugin's words are its own", () => {
         // third_party and assets/vendor are vendored code, which says
         // nothing to the window (mermaid.min.js's YAML errors, b57882d10)
         if (!["node_modules", ".git", "site", "tests", "testdata", "docs", "third_party", "vendor"].includes(e.name)) walk(p);
-      } else if (/\.(go|js|html|css)$/.test(e.name) && e.name !== "i18n.js" && !e.name.endsWith("_test.go")) {
+      } else if (/\.(go|js|html|css)$/.test(e.name) && e.name !== "i18n.js" && !p.includes(`${path.sep}js${path.sep}i18n${path.sep}`) && !e.name.endsWith("_test.go")) {
         // a Go test says nothing to the window: claude_image_budget_test.go's
         // "turn i, with an image" turned this red for a day (#6877)
         let text = fs.readFileSync(p, "utf8");

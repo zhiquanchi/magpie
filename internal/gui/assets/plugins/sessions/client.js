@@ -2579,5 +2579,16 @@ magpie.plugin("sessions", (ctx) => {
     open: () => load(),
     relang: () => load(),
     reveal,
+    // Called by kernel on leave of a loaded lazy page: stop timers and
+    // searches; stale identities keep late replies from rescheduling.
+    dispose() {
+      clearTimeout(typeT); clearTimeout(searchT); clearTimeout(elseT);
+      searchCtl?.abort(); searchCtl = null;
+      elseCtl?.abort(); elseCtl = null;
+      clearInterval(speedT); speedT = 0;
+      found = null; elsewhere = null;
+      document.querySelectorAll(".sm-speed-pop").forEach((b) => b.remove());
+      speedPop = null;
+    },
   });
 });

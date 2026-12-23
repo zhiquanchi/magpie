@@ -15,6 +15,7 @@
 (() => {
   const plugins = new Map(); // id → { id, config, onConfig: [], disposers: [] }
   const pages = new Map(); // key → { plugin, part, main, mounted, broken }
+  const lazyByPlugin = new Map(); // plugin id → lazy entry for pre-load config
   let started = false;
 
   function context(p) {
@@ -37,24 +38,63 @@
     };
   }
 
-  function add(p, slot, part) {
-    if (slot !== "page") throw new Error(`no slot ${slot}`);
-    if (!/^[a-z][a-z0-9-]*$/.test(part.key || "") || pages.has(part.key) || document.getElementById("view-" + part.key)) {
-      throw new Error(`page ${part.key} is taken`);
+  function makeMain(key, html, feature) {
+    if (!/^[a-z][a-z0-9-]*$/.test(key || "") || pages.has(key) || document.getElementById("view-" + key)) {
+      throw new Error(`page ${key} is taken`);
     }
     const main = document.createElement("main");
     main.className = "view";
-    main.id = "view-" + part.key;
+    main.id = "view-" + key;
     main.hidden = true;
-    main.dataset.feature = p.id;
-    main.innerHTML = part.html || "";
+    main.dataset.feature = feature;
+    main.innerHTML = html || "";
     window.magpie?.fillSlots?.(main);
     const anchor = document.querySelector('template[data-slot="page"]');
     if (anchor) anchor.before(main);
     else document.body.append(main);
+    return main;
+  }
+
+  function add(p, slot, part) {
+    if (slot !== "page") throw new Error(`no slot ${slot}`);
+    const old = pages.get(part.key);
+    if (old?.lazy && !old.lazy.ready) {
+      old.plugin = p; old.part = part; old.lazy.ready = true;
+      old.main.dataset.feature = p.id; old.main.innerHTML = part.html || "";
+      window.magpie?.fillSlots?.(old.main);
+      if (started) run(old, "mount", [old.main]);
+      return;
+    }
+    const main = makeMain(part.key, part.html, p.id);
     const page = { plugin: p, part, main, mounted: false, broken: null };
     pages.set(part.key, page);
     if (started) run(page, "mount", [main]);
+  }
+
+  // First visit imports the implementation once. Non-navigation hooks never
+  // pull an unvisited page in; failures land in the same error boundary.
+  function ensureLazy(page, hook, args) {
+    const l = page.lazy;
+    if (l.ready) return Promise.resolve(true);
+    if (l.promise) return l.promise;
+    page.main.classList.add("loading");
+    page.main.setAttribute("aria-busy", "true");
+    page.main.replaceChildren(el("div", "empty-state lazy-loading", t("Loading…")));
+    const req = l.attempt && l.meta.src
+      ? import("/" + l.meta.src + "?r=" + l.attempt)
+      : Promise.resolve().then(l.load);
+    l.promise = req.then(() => {
+      if (!l.ready) throw new Error(`page ${l.meta.key} did not register`);
+      page.main.classList.remove("loading");
+      page.main.removeAttribute("aria-busy");
+      return true;
+    }).catch((err) => {
+      l.promise = null;
+      l.attempt++;
+      if (!page.broken) fail(page, hook, args, err);
+      return false;
+    });
+    return l.promise;
   }
 
   // The error boundary: a hook that throws (or whose promise fails) is
@@ -93,6 +133,7 @@
   function retry(page) {
     const { hook, args } = page.broken;
     page.broken = null;
+    if (page.lazy && !page.lazy.ready) return run(page, hook, args);
     page.mounted = false;
     page.main.innerHTML = page.part.html || "";
     window.magpie?.fillSlots?.(page.main);
@@ -102,6 +143,10 @@
   }
 
   function run(page, hook, args) {
+    if (page.lazy && !page.lazy.ready) {
+      if (hook !== "open" && hook !== "reveal") return undefined;
+      return ensureLazy(page, hook, args).then((ok) => (ok && !page.broken ? run(page, hook, args) : undefined));
+    }
     if (page.broken) return undefined;
     if (hook === "mount") {
       if (page.mounted) return undefined;
@@ -225,9 +270,17 @@
 
   window.magpie = {
     ui,
+    lazyPage(meta, load) {
+      const main = makeMain(meta.key, meta.html, meta.id || meta.key);
+      const lazy = { meta, load, ready: false, promise: null, attempt: 0, config: { ...(window.bootPrefs?.pluginConfig?.[meta.id] || {}) } };
+      const page = { plugin: { id: meta.id || meta.key }, part: { key: meta.key, title: meta.title || meta.key, html: meta.html || "" }, main, mounted: false, broken: null, lazy };
+      pages.set(meta.key, page);
+      lazyByPlugin.set(meta.id || meta.key, lazy);
+    },
     plugin(id, setup) {
       if (plugins.has(id)) throw new Error(`plugin ${id} is registered twice`);
-      const p = { id, config: { ...(window.bootPrefs?.pluginConfig?.[id] || {}) }, onConfig: [], disposers: [] };
+      const lp = lazyByPlugin.get(id);
+      const p = { id, config: { ...(window.bootPrefs?.pluginConfig?.[id] || {}), ...(lp?.config || {}) }, onConfig: [], disposers: [] };
       plugins.set(id, p);
       try {
         setup(context(p));
@@ -244,7 +297,11 @@
     // a page's hook, behind the boundary; nothing for a page no plugin has
     call(key, hook, ...args) {
       const page = pages.get(key);
-      return page ? run(page, hook, args) : undefined;
+      const out = page ? run(page, hook, args) : undefined;
+      if (hook === "leave" && page?.lazy?.ready) {
+        try { page.part.dispose?.(); } catch (e) { console.error(`[magpie] ${key}: dispose`, e); }
+      }
+      return out;
     },
     // a plugin's words in each language ({ zh: { English: 中文 }, … }),
     // added to i18n.js's; one already there is a mistake, said and not
@@ -263,7 +320,12 @@
     // the plugins' settings as Plugins › Built-in or boot.js has them
     configure(id, config) {
       const p = plugins.get(id);
-      if (!p || !config) return;
+      if (!p) {
+        const l = lazyByPlugin.get(id);
+        if (l && config && !l.ready) l.config = { ...config };
+        return;
+      }
+      if (!config) return;
       if (JSON.stringify(p.config) === JSON.stringify(config)) return;
       p.config = { ...config };
       for (const fn of p.onConfig) {
@@ -272,3 +334,5 @@
     },
   };
 })();
+
+
