@@ -23,7 +23,7 @@ the plugin host) are a different thing; see
 | Part | What it does | Source |
 | --- | --- | --- |
 | Registry | A plugin calls `pluginrt.Register(Manifest)` from `init`. `Registered` lists them by id; two with one id panic. `plugins/all` imports every plugin, and only `main.go` imports `plugins/all`, so core code and its tests run without any. | [`pluginrt.go`](../../internal/pluginrt/pluginrt.go), [`plugins/all/all.go`](../../plugins/all/all.go) |
-| Manifest | `ID`, `API` (a caret range of the host API, `"^1"`; `pluginrt.API` is `"1.0"`), `Requires` and `Provides` (services), `Essential`, `Name`/`Sub` (English; the window translates them), `One`/`Many` (what is in use, of 1 or `{n}`), `InUse`, `Apply`, `Parts` (`{Slot, Key}`: the window's parts it is), `SetAt` (where Settings has its settings, a tab and the row they start at, `"privacy #redactList"`: its Plugins › Built-in row links there and to its `nav.page` while it is on (`featGo`), a link to settings hidden while it is off left out, and its settings, while it is off, say so first with a Turn on (`featOff`); `redact`, `search`, `gateway` and `otel` have one; netube99 on X), `Defaults` (its config), `Settings` (a struct of its settings, made into `Defaults` and a schema at `Register`) and `Client` (its files in the window, under `internal/gui/assets/plugins/<id>/`: scripts, its `i18n.js` and a `.css`). | [`pluginrt.go`](../../internal/pluginrt/pluginrt.go) |
+| Manifest | `ID`, `API` (a caret range of the host API, `"^1"`; `pluginrt.API` is `"1.0"`), `Requires` and `Provides` (services), `Essential`, `Name`/`Sub` (English; the window translates them), `One`/`Many` (what is in use, of 1 or `{n}`), `InUse`, `Apply`, `Parts` (`{Slot, Key}`: the window's parts it is), `SetAt` (where Settings has its settings, a tab and the row they start at, `"privacy #redactList"`: its Plugins › Built-in row links there and to its `nav.page` while it is on (`featGo`), a link to settings hidden while it is off left out, and its settings, while it is off, say so first with a Turn on (`featOff`); `redact`, `search`, `gateway` and `otel` have one; netube99 on X), `Defaults` (its config), `Settings` (a struct of its settings, made into `Defaults` and a schema at `Register`) and `Client` (its files in the window, under `internal/gui/assets/plugins/<id>/`: scripts, its `i18n.js` and a `.css`), and `LazyClient` (a subset of `Client` imported dynamically on first visit rather than loaded by `<script>`). | [`pluginrt.go`](../../internal/pluginrt/pluginrt.go) |
 | Lifecycle | `Runtime.Reconcile(on, config)`. Off first: every plugin no longer wanted, and every one requiring a service one of those provided, is disposed newest first. Then on: each wanted plugin whose requirements are provided (by `Core`, `settings`, `providers`, `gateway`, `window`, or an active plugin) is applied, again and again until no more can be. States: `off`, `pending` (waiting for a service, logged), `active`, `failed` (Apply returned an error or panicked, or the API range doesn't match; what it registered before is undone), `disposed`. A failed plugin never stops the others. | [`pluginrt.go`](../../internal/pluginrt/pluginrt.go) |
 | Ctx | What `Apply` gets: `OnDispose(f)`, `Contribute(slot, key)`, `Provide(name, v)` (withdrawn when it goes), `Service(name)`, and its composed `Config`. Disposers run in reverse, each one's panic logged and the rest still run. | [`pluginrt.go`](../../internal/pluginrt/pluginrt.go) |
 | plugins.yml | `appdir.Config()/plugins.yml`: `preset` (`essentials` or `all`; `all` unless the user picks Essentials), `settled` (the defaults the file was last brought up to) and `plugins`, rows of `{id, enabled, config}` holding only what the user set. | [`config.go`](../../internal/pluginrt/config.go) |
@@ -57,6 +57,20 @@ plugins' scripts and `app.js`, all classic scripts sharing one scope. It is
   `title` is the page's header (English; `show` translates it).
   `magpie.pages()` adds the plugins' pages to the views `show` and
   `?view=` know.
+- **Lazy pages.** `magpie.lazyPage(meta, load)` registers only metadata and an
+  empty `<main class="view" id="view-<key>">` shell at startup, so `pages()`,
+  `page()` and deep links see it. Non-navigation hooks never import an unvisited
+  page; `open` and `reveal` run `import()`, upgrade the same `<main>` in place,
+  mount the real part and run the triggering hook (returning a Promise that
+  settles when the hook settles). Loading sets `aria-busy`; failure uses the
+  normal error boundary, and `Try again` imports a fresh `?r=<attempt>` URL and
+  reruns the failed hook. Once loaded, synchronous hooks return their plain
+  value. On `leave`, `part.dispose()` may stop per-visit timers and requests:
+  it must keep `mount` DOM/listeners alive because re-entry runs `open` without
+  re-running `mount`. `configure()` before first load is kept for initial
+  `ctx.config`. `Manifest.LazyClient` files are registered by a small
+  `plugins/<id>/lazy.js` and checked by `TestBuiltinClientsLoaded`; synchronous
+  `magpie.plugin` stays unchanged for other pages.
 - **Words.** A plugin's `i18n.js` calls `magpie.strings({zh, "zh-TW", ja,
   de, ko})`, added to i18n.js's `I18N` before app.js translates anything. A
   key already there is logged and not taken. `tests/strings.cjs` reads them
@@ -107,7 +121,7 @@ as" (#3897).
 
 - **Sessions** (`plugins/sessions`, `Client: i18n.js, sessions.css,
   client.js`): the page that was `sessions.js`, its markup all drawn by its
-  code, so its part has no `html`. Its hooks: `open` and `relang` load it,
+  code, so its part has no `html`. Its `client.js` is in `LazyClient` and registered by light `lazy.js`, so startup loads only `lazy.js`; first `open` or `reveal` imports the client, and `part.dispose` on leave stops its timers and in-flight searches while keeping the drawn DOM. Its hooks: `open` and `relang` load it,
   and `reveal(s, e)` is the Usage page's way in (a session's row and All
   sessions, #752), called through `magpie.call("sessions", "reveal", …)`,
   so with no Sessions plugin it does nothing. With Sessions switched off,
