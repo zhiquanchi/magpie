@@ -78,7 +78,10 @@ type Manifest struct {
 	// i18n.js says its words in each language, and a .css is its styles.
 	// TestBuiltinClientsLoaded holds the page to loading each.
 	Client []string
-	schema *Schema
+	// LazyClient names Client scripts imported dynamically on first visit of
+	// their page (still listed in Client, not <script> tags in index.html).
+	LazyClient []string
+	schema     *Schema
 }
 
 // Schema is the schema of the plugin's Settings, nil for one with none.

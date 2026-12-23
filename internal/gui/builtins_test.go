@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -272,10 +274,55 @@ func TestBuiltinClientsLoaded(t *testing.T) {
 	}
 	n := 0
 	for _, m := range pluginrt.Registered() {
+		lazyFiles := map[string]bool{}
+		for _, c := range m.LazyClient {
+			found := false
+			for _, own := range m.Client {
+				if own == c {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s: LazyClient %s is not in Client", m.ID, c)
+			}
+			lazyFiles[c] = true
+		}
 		for _, c := range m.Client {
 			name := "plugins/" + m.ID + "/" + c
 			if _, err := os.Stat(filepath.Join("assets", name)); err != nil {
 				t.Errorf("%s: %v", name, err)
+			}
+			if lazyFiles[c] {
+				if strings.Contains(src, `<script src="`+name+`"></script>`) {
+					t.Errorf("lazy client %s is still a startup script tag", name)
+				}
+				imported := false
+				scriptRE := regexp.MustCompile(`<script src="([^"]+\.js)"></script>`)
+				importRE := regexp.MustCompile(`import\(["']([^"']+\.js)["']\)`)
+				for _, sm := range scriptRE.FindAllStringSubmatch(src, -1) {
+					if imported {
+						break
+					}
+					if b, err := os.ReadFile(filepath.Join("assets", sm[1])); err == nil {
+						for _, im := range importRE.FindAllStringSubmatch(string(b), -1) {
+							spec := im[1]
+							if strings.HasPrefix(spec, "/") {
+								spec = strings.TrimPrefix(spec, "/")
+							} else {
+								spec = path.Clean(path.Join(path.Dir(sm[1]), spec))
+							}
+							if spec == name {
+								imported = true
+								break
+							}
+						}
+					}
+				}
+				if !imported {
+					t.Errorf("lazy client %s has no literal import() loader in an index script", name)
+				}
+				n++
+				continue
 			}
 			attr := "src"
 			if strings.HasSuffix(name, ".css") {

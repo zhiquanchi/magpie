@@ -1408,6 +1408,10 @@ func revalidated(next http.Handler) http.Handler {
 			next.ServeHTTP(rw, r)
 			return
 		}
+		if r.URL.Path == "/" {
+			page = localizedIndex(page, initialPageLocale(r))
+			sum = sha256.Sum256(page)
+		}
 		rw.Header().Set("ETag", `"`+hex.EncodeToString(sum[:12])+`"`)
 		rw.Header().Set("Cache-Control", "no-cache")
 		// a file asked for by the address the page names it by, its
@@ -1547,10 +1551,67 @@ func versionedPage(page []byte) []byte {
 	})
 }
 
+// localizedIndex names only the active non-English dictionary after the
+// versioned i18n core script and marks the core tag so core.js does not
+// insert the same dictionary a second time.
+func localizedIndex(page []byte, lang string) []byte {
+	switch lang {
+	case "zh", "zh-TW", "ja", "de", "ko":
+	default:
+		return page
+	}
+	sum, _, ok := staticSum("js/i18n/"+lang+".js", false)
+	if !ok {
+		return page
+	}
+	s := strings.Replace(string(page), `<script src="js/i18n/core.js?v=`, `<script data-i18n-dict="`+lang+`" src="js/i18n/core.js?v=`, 1)
+	i := strings.Index(s, `src="js/i18n/core.js?v=`)
+	if i < 0 {
+		return page
+	}
+	end := strings.Index(s[i:], "</script>")
+	if end < 0 {
+		return page
+	}
+	at := i + end + len("</script>")
+	tag := fmt.Sprintf(`<script src="js/i18n/%s.js?v=%s"></script>`, lang, hex.EncodeToString(sum[:6]))
+	return []byte(s[:at] + tag + s[at:])
+}
+
+func initialPageLocale(r *http.Request) string {
+	want := r.URL.Query().Get("locale")
+	if want == "" {
+		want = settings.Load().Lang
+	}
+	if want == "" || want == "system" {
+		accept := r.Header.Get("Accept-Language")
+		if i := strings.IndexAny(accept, ",;"); i >= 0 {
+			accept = accept[:i]
+		}
+		want = strings.TrimSpace(accept)
+	}
+	p := strings.ToLower(want)
+	switch {
+	case p == "zh-tw" || strings.Contains(p, "hant") || strings.HasPrefix(p, "zh-hk") || strings.HasPrefix(p, "zh-mo") || strings.HasPrefix(p, "zh-tw"):
+		return "zh-TW"
+	case p == "zh" || strings.HasPrefix(p, "zh-"):
+		return "zh"
+	case p == "ja" || strings.HasPrefix(p, "ja-"):
+		return "ja"
+	case p == "de" || strings.HasPrefix(p, "de-"):
+		return "de"
+	case p == "ko" || strings.HasPrefix(p, "ko-"):
+		return "ko"
+	default:
+		return "en"
+	}
+}
+
 // Handler serves the embedded UI and the JSON API.
 // gw is the gateway this process serves, or nil when another magpie has it
 // (for now: see startBackend).
 func Handler(w Windows, gw *gateway.Server) http.Handler {
+	fits := &fitGate{}
 	if gw != nil {
 		served.Store(gw)
 	}
@@ -4498,7 +4559,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			}
 		case "fit":
 			if h, g, ok := parseFit(r.URL.Query()); ok {
-				w.FitPanel(h, g)
+				fits.apply(g, func() { w.FitPanel(h, g) })
 			}
 		case "tint":
 			if c, ms, ok := parseTint(r.URL.Query()); ok && w.TintPanel(c, ms) {

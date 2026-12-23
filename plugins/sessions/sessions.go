@@ -24,7 +24,8 @@ func init() {
 			}
 			return 0, nil
 		},
-		Parts:  []pluginrt.Part{{Slot: "nav.page", Key: "sessions"}},
-		Client: []string{"i18n.js", "sessions.css", "client.js"},
+		Parts:      []pluginrt.Part{{Slot: "nav.page", Key: "sessions"}},
+		Client:     []string{"i18n.js", "sessions.css", "client.js"},
+		LazyClient: []string{"client.js"},
 	})
 }

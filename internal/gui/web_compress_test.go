@@ -121,7 +121,7 @@ func TestVersionedFilesKept(t *testing.T) {
 		return rec
 	}
 	page := get("/").Body.String()
-	for _, f := range []string{"app.js", "plugins/routing/client.js", "i18n.js", "app.css"} {
+	for _, f := range []string{"app.js", "plugins/routing/client.js", "plugins/sessions/lazy.js", "js/i18n/core.js", "app.css"} {
 		b, err := fs.ReadFile(staticFS(), f)
 		if err != nil {
 			t.Fatal(err)

@@ -232,7 +232,11 @@ func (c remoteWindows) Copy(text string) bool {
 
 // The glide rides beside the height, so a shell from before it still sizes.
 func (c remoteWindows) FitPanel(height int, g Glide) {
-	c.post("fit", url.Values{"arg": {strconv.Itoa(height)}, "ms": {strconv.Itoa(g.MS)}, "ease": {g.ease()}})
+	form := url.Values{"arg": {strconv.Itoa(height)}, "ms": {strconv.Itoa(g.MS)}, "ease": {g.ease()}}
+	if g.hasSeq {
+		form.Set("seq", strconv.FormatUint(g.seq, 10))
+	}
+	c.post("fit", form)
 }
 func (c remoteWindows) TintPanel(rgba [4]uint8, ms int) bool {
 	q := url.Values{"c": {fmt.Sprintf("%d,%d,%d,%d", rgba[0], rgba[1], rgba[2], rgba[3])}, "ms": {strconv.Itoa(ms)}}
@@ -280,6 +284,7 @@ func devShell(h *host) http.Handler {
 		return nil
 	}
 	control := http.NewServeMux()
+	shellFits := &fitGate{}
 	control.HandleFunc("POST /{op}", func(rw http.ResponseWriter, r *http.Request) {
 		arg := r.FormValue("arg")
 		switch r.PathValue("op") {
@@ -317,9 +322,9 @@ func devShell(h *host) http.Handler {
 				return
 			}
 		case "fit":
-			q := url.Values{"h": {arg}, "ms": {r.FormValue("ms")}, "ease": {r.FormValue("ease")}}
+			q := url.Values{"h": {arg}, "ms": {r.FormValue("ms")}, "ease": {r.FormValue("ease")}, "seq": {r.FormValue("seq")}}
 			if n, g, ok := parseFit(q); ok {
-				h.FitPanel(n, g)
+				shellFits.apply(g, func() { h.FitPanel(n, g) })
 			}
 		case "ontop":
 			h.SetOnTop(arg == "true")

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -12,8 +13,10 @@ import (
 // CSS cubic-bezier, so it keeps pace with what the page animates inside it.
 // A zero Glide is a jump.
 type Glide struct {
-	MS    int
-	Curve [4]float64
+	MS     int
+	Curve  [4]float64
+	seq    uint64
+	hasSeq bool
 }
 
 // parseFit reads a fit request: h, and ms and ease ("x1,y1,x2,y2") when the
@@ -22,6 +25,13 @@ func parseFit(q url.Values) (height int, g Glide, ok bool) {
 	height, err := strconv.Atoi(q.Get("h"))
 	if err != nil {
 		return 0, Glide{}, false
+	}
+	if raw := q.Get("seq"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || n == 0 {
+			return 0, Glide{}, false
+		}
+		g.seq, g.hasSeq = n, true
 	}
 	g.MS, _ = strconv.Atoi(q.Get("ms"))
 	g.MS = max(0, min(2000, g.MS))
@@ -120,4 +130,25 @@ func parseTint(q url.Values) (c [4]uint8, ms int, ok bool) {
 	}
 	ms, _ = strconv.Atoi(q.Get("ms"))
 	return c, max(0, min(2000, ms)), true
+}
+
+// fitGate serializes check-and-apply for sequenced fit requests so an older
+// request cannot overwrite a newer applied height.
+type fitGate struct {
+	mu   sync.Mutex
+	last uint64
+}
+
+func (g *fitGate) apply(f Glide, run func()) {
+	if !f.hasSeq {
+		run()
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if f.seq <= g.last {
+		return
+	}
+	g.last = f.seq
+	run()
 }
